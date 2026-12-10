@@ -701,11 +701,104 @@ public class DataBinderTests {
 	}
 
 	@Test  // gh-28147
-	public void testSetDisallowedFieldsStoresCanonicalLowercasePatterns() {
+	public void testSetDisallowedFieldsStoresCanonicalPatterns() {
 		DataBinder binder = new DataBinder(new TestBean());
 		binder.setDisallowedFields("Age", "SomeMap['KEY3']", "SPOUSE.*");
 
-		assertArrayEquals(new String[] {"age", "somemap[key3]", "spouse.*"}, binder.getDisallowedFields());
+		assertArrayEquals(new String[] {"Age", "SomeMap[KEY3]", "SPOUSE.*"}, binder.getDisallowedFields());
+	}
+
+	@Test  // CVE-2025-22233
+	public void testDisallowedFieldPatternMatchesIgnoreCase() {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields("spouse.*");
+
+		assertFalse("SPOUSE.NAME must be disallowed", binder.isAllowed("SPOUSE.NAME"));
+		assertFalse("Spouse.Name must be disallowed", binder.isAllowed("Spouse.Name"));
+		assertFalse("spouse.name must be disallowed", binder.isAllowed("spouse.name"));
+	}
+
+	@Test  // CVE-2025-22233
+	public void testGetDisallowedFieldsPreservesOriginalCase() {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields("Name", "SPOUSE.*");
+
+		String[] fields = binder.getDisallowedFields();
+		assertEquals("Name", fields[0]);
+		assertEquals("SPOUSE.*", fields[1]);
+	}
+
+	@Test  // CVE-2025-22233
+	public void testDisallowedFieldPatternVariantsMatchIgnoreCase() {
+		assertDisallowedIgnoringCase("abC", "Abc");
+		assertDisallowedIgnoringCase("geT*", "GetMe");
+		assertDisallowedIgnoringCase("*TeSt", "getMeTesT");
+		assertDisallowedIgnoringCase("*stuff*", "getStuffTest");
+		assertDisallowedIgnoringCase("*stuff*", "StuffTest");
+		assertDisallowedIgnoringCase("*stuff*", "getStuff");
+		assertDisallowedIgnoringCase("*stuff*", "Stuff");
+		assertDisallowedIgnoringCase("on*Event", "OnMyEvenT");
+		assertDisallowedIgnoringCase("on*Event", "OnEvenT");
+		assertDisallowedIgnoringCase("*", "AnyThing");
+
+		assertAllowedDespiteDisallowedPattern("get*", "setMe");
+		assertAllowedDespiteDisallowedPattern("*Test", "setMe");
+		assertAllowedDespiteDisallowedPattern("*stuff*", "getStufTest");
+		assertAllowedDespiteDisallowedPattern("on*Event", "OnEvenX");
+		assertAllowedDespiteDisallowedPattern("3*3", "3");
+		assertAllowedDespiteDisallowedPattern("abC", "Abcd");
+	}
+
+	@Test  // CVE-2025-22233
+	public void testDisallowedFieldMatchingIsNotBypassedByLowercaseConversion() {
+		// U+0130 (LATIN CAPITAL LETTER I WITH DOT ABOVE) lowercases to the two-char
+		// sequence "i̇" via String.toLowerCase(), which must not defeat matching
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields("isAdmin", "id*");
+
+		assertFalse("İsAdmin must be disallowed", binder.isAllowed("İsAdmin"));
+		assertFalse("İSADMIN must be disallowed", binder.isAllowed("İSADMIN"));
+		assertFalse("İdentifier must be disallowed", binder.isAllowed("İdentifier"));
+	}
+
+	@Test  // CVE-2025-22233
+	public void testBindingWithDisallowedFieldsIsCaseInsensitiveIndependentOfDefaultLocale() throws Exception {
+		Locale original = Locale.getDefault();
+		Locale.setDefault(new Locale("tr", "TR"));
+		try {
+			TestBean rod = new TestBean();
+			DataBinder binder = new DataBinder(rod);
+			binder.setDisallowedFields("JEDI", "SOMEINTARRAY");
+			MutablePropertyValues pvs = new MutablePropertyValues();
+			pvs.add("name", "Rod");
+			pvs.add("jedi", "true");
+			pvs.add("someIntArray", "1");
+
+			binder.bind(pvs);
+			binder.close();
+			assertEquals("changed name correctly", "Rod", rod.getName());
+			assertFalse("did not change jedi", rod.isJedi());
+			assertNull("did not change someIntArray", rod.getSomeIntArray());
+			String[] disallowedFields = binder.getBindingResult().getSuppressedFields();
+			assertEquals(2, disallowedFields.length);
+			assertTrue(ObjectUtils.containsElement(disallowedFields, "jedi"));
+			assertTrue(ObjectUtils.containsElement(disallowedFields, "someIntArray"));
+		}
+		finally {
+			Locale.setDefault(original);
+		}
+	}
+
+	private static void assertDisallowedIgnoringCase(String pattern, String field) {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields(pattern);
+		assertFalse("'" + field + "' must be disallowed by pattern '" + pattern + "'", binder.isAllowed(field));
+	}
+
+	private static void assertAllowedDespiteDisallowedPattern(String pattern, String field) {
+		DataBinder binder = new DataBinder(new TestBean());
+		binder.setDisallowedFields(pattern);
+		assertTrue("'" + field + "' must not be disallowed by pattern '" + pattern + "'", binder.isAllowed(field));
 	}
 
 	@Test
